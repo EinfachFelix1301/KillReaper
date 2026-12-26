@@ -81,7 +81,7 @@ fn kind(path: &Path) -> Option<&'static str> {
 
 /// NVIDIA: „Desktop 2026.11.11 - 20.04.50.01.mp4“ ist eine Aufnahme, mit „.DVR“ eine Sofortwiederholung.
 fn is_nvidia_recording(name: &str) -> bool {
-    !name.contains(".dvr.") && name.contains(" - ") && name_time(name).is_some()
+    !name.contains(".dvr.") && !name.contains("_schnitt") && name.contains(" - ") && name_time(name).is_some()
 }
 
 /// Aufnahmezeit aus dem Dateinamen; die Dateizeit stimmt nach Kopieren oder späterem Schneiden nicht.
@@ -296,22 +296,16 @@ impl Library {
         Ok(out)
     }
 
-    pub fn trim(&self, path: &Path, from: f64, to: f64) -> Result<PathBuf> {
+    /// Geschnittene Fassung neben dem Original ablegen, Kill-Marken wandern mit.
+    pub fn cut(&self, path: &Path, edit: crate::cut::Edit, progress: &dyn Fn(f64), stop: &dyn Fn() -> bool) -> Result<PathBuf> {
         let m = self.details(path)?;
-        let (from, to) = (from.max(0.0), to.min(m.duration));
-        if to - from < 0.5 {
-            bail!("Der Ausschnitt ist zu kurz");
-        }
+        let edit = edit.check(m.duration)?;
         let stem = path.file_stem().unwrap().to_string_lossy();
-        let dst = crate::recorder::free_name(path.parent().unwrap(), &format!("{stem}_schnitt"), "mp4");
+        let dst = crate::recorder::free_name(path.parent().unwrap(), &format!("{}_schnitt", stem.split("_schnitt").next().unwrap()), "mp4");
         let tmp = dst.with_extension("part.mp4");
-        let before = ["-ss".into(), format!("{from:.3}"), "-i".into(), path.to_string_lossy().into(), "-t".into(), format!("{:.3}", to - from)];
-        let mut after: Vec<String> = ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"].map(String::from).to_vec();
-        after.push(tmp.to_string_lossy().into());
-        ff::encode(&before, 18, &after)?;
+        crate::cut::render(path, &tmp, &edit, progress, stop)?;
         std::fs::rename(&tmp, &dst)?;
-        let cut = |v: &[f64]| v.iter().filter(|k| **k >= from && **k <= to).map(|k| k - from).collect::<Vec<_>>();
-        self.update(&dst, |n| (n.kills, n.deaths, n.scanned) = (cut(&m.kills), cut(&m.deaths), m.scanned))?;
+        self.update(&dst, |n| (n.kills, n.deaths, n.scanned) = (edit.moved(&m.kills), edit.moved(&m.deaths), m.scanned))?;
         self.details(&dst)?;
         Ok(dst)
     }

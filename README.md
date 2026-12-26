@@ -12,7 +12,8 @@ KillReaper ist der Nachfolger von KillClip. Die alte Python-Version liegt im Zwe
 - Die letzten Sekunden oder Minuten auf Taste sichern, dazu lange Aufnahmen und Bilder.
 - Immer der ganze Bildschirm, 720p, 1080p oder 1440p, 30 oder 60 Bilder pro Sekunde, über die Grafikkarte.
 - Overlay im Spiel mit einstellbarem Platz. Einblendungen siehst nur du, in Clips fehlen sie.
-- Bibliothek mit Ordnerbaum (einklappen, ganze Ordner löschen), Suche, Vorschau und Schnitt.
+- Bibliothek mit Ordnerbaum (einklappen, ganze Ordner löschen), Suche und Vorschau.
+- Schneiden: teilen, Stücke entfernen, Tempo je Stück, Bild zuschneiden (9:16, 1:1, frei), Ton. Das Original bleibt.
 - Montagen im Takt der Musik, 16:9 oder 9:16.
 - Für Discord kopieren: verkleinert den Clip auf die Dateigrenze und legt ihn in die Zwischenablage.
 - Aufräumen: alte Clips löschen, vorher auf Kills prüfen, Duplikate finden.

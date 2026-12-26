@@ -97,14 +97,28 @@
       <button class="zc-btn is-icon" id="vwPlay" title="Abspielen"><i class="fa-solid fa-play"></i></button>
       <button class="zc-btn is-icon" id="vwPrev" title="Voriger Kill"><i class="fa-solid fa-backward-step"></i></button>
       <button class="zc-btn is-icon" id="vwNext" title="Nächster Kill"><i class="fa-solid fa-forward-step"></i></button>
-      <div class="tl" id="tl"><div class="tl-cut" id="tlCut"></div><div class="tl-pos" id="tlPos"></div><div class="tl-marks" id="tlMarks"></div><b class="tl-h" data-h="from"></b><b class="tl-h" data-h="to"></b></div>
+      <div class="tl" id="tl" title="Mausrad vergrößert, Umschalt+Mausrad verschiebt"><div id="tlParts"></div><div class="tl-marks" id="tlMarks"></div><div class="tl-pos" id="tlPos"></div></div>
       <span class="vw-clock" id="vwClock"></span>
       <button class="zc-btn is-icon" id="vwMute" title="Ton"><i class="fa-solid fa-volume-high"></i></button>
+    </div>
+    <div class="vw-cut" id="vwCut">
+      <button class="zc-btn" id="cutSplit" title="An der Abspielstelle teilen (S)"><i class="fa-solid fa-scissors"></i><span>Teilen</span></button>
+      <button class="zc-btn" id="cutDrop" title="Gewähltes Stück entfernen (Entf)"><i class="fa-solid fa-eraser"></i><span>Stück weg</span></button>
+      <button class="zc-btn" id="cutIn" title="Alles davor weg (I)">Anfang hier</button>
+      <button class="zc-btn" id="cutOut" title="Alles danach weg (O)">Ende hier</button>
+      <label>Tempo<select id="cutSpeed"><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="0.75">0,75×</option><option value="1">1×</option><option value="1.5">1,5×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+      <label>Bild<select id="cutRatio"><option value="">Ganz</option><option value="free">Frei zuschneiden</option><option value="0.5625">9:16 TikTok</option><option value="0.8">4:5</option><option value="1">1:1</option><option value="1.7777778">16:9 Zoom</option></select></label>
+      <label>Ton<input type="range" id="cutVol" min="0" max="300" step="5" value="100"><b id="cutVolN"></b></label>
+      <div class="grow"></div>
+      <span class="cut-len" id="cutLen"></span>
+      <button class="zc-btn is-icon" id="cutUndo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig"><i class="fa-solid fa-rotate-left"></i></button>
+      <button class="zc-btn is-icon" id="cutReset" title="Schnitt zurücksetzen" aria-label="Schnitt zurücksetzen"><i class="fa-solid fa-arrows-rotate"></i></button>
     </div>
     <div class="vw-acts">
       <button class="zc-cta" id="vwFile"><i class="fa-brands fa-discord"></i><span>Für Discord kopieren</span></button>
       <button class="zc-btn" id="vwCopy" hidden><i class="fa-solid fa-copy"></i><span>Bild kopieren</span></button>
-      <button class="zc-btn" id="vwTrim"><i class="fa-solid fa-crop-simple"></i><span>Ausschnitt speichern</span></button>
+      <button class="zc-btn" id="vwTrim"><i class="fa-solid fa-floppy-disk"></i><span>Als neuen Clip speichern</span></button>
+      <button class="zc-btn" id="vwStop" hidden>Abbrechen</button>
       <button class="zc-btn" id="vwMark"><i class="fa-solid fa-crosshairs"></i><span>Kill hier setzen</span></button>
       <button class="zc-btn" id="vwScan"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Kills suchen</span></button>
       <div class="grow"></div>

@@ -7,6 +7,7 @@ mod ff;
 mod library;
 mod montage;
 mod recorder;
+mod cut;
 mod discord;
 mod win;
 
@@ -29,6 +30,7 @@ struct App {
     lib: Library,
     rec: Arc<Recorder>,
     cancel: AtomicBool,
+    stop_cut: AtomicBool,
     montage: AtomicBool,
     stop_twins: AtomicBool,
     keys: Mutex<Vec<String>>,
@@ -128,10 +130,40 @@ fn set_kills(app: State<App>, path: String, mut kills: Vec<f64>) -> Res<()> {
     text(app.lib.update(&p, |m| (m.kills, m.scanned) = (kills, true)))
 }
 
+fn cut_steps<'a>(h: &'a AppHandle, app: &'a App) -> (impl Fn(f64) + 'a, impl Fn() -> bool + 'a) {
+    app.stop_cut.store(false, Ordering::SeqCst);
+    (move |v| drop(h.emit("cut", v)), move || app.stop_cut.load(Ordering::SeqCst))
+}
+
 #[tauri::command(async)]
-fn trim(app: State<App>, path: String, from: f64, to: f64) -> Res<String> {
+fn cut_save(h: AppHandle, app: State<App>, path: String, edit: cut::Edit) -> Res<String> {
     let p = app.file(&path)?;
-    text(app.lib.trim(&p, from, to)).map(|p| p.to_string_lossy().into())
+    let (step, stop) = cut_steps(&h, &app);
+    text(app.lib.cut(&p, edit, &step, &stop)).map(|p| p.to_string_lossy().into())
+}
+
+/// Geschnittene Fassung direkt für Discord in die Zwischenablage, ohne sie in der Bibliothek abzulegen.
+#[tauri::command(async)]
+fn cut_copy(h: AppHandle, app: State<App>, path: String, edit: cut::Edit) -> Res<()> {
+    let p = app.file(&path)?;
+    let (step, stop) = cut_steps(&h, &app);
+    let made = || -> anyhow::Result<PathBuf> {
+        let edit = edit.check(app.lib.details(&p)?.duration)?;
+        let dir = config::cache().join("schnitt");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let dst = dir.join(p.with_extension("mp4").file_name().unwrap());
+        cut::render(&p, &dst, &edit, &step, &stop)?;
+        let i = ff::probe(&dst)?;
+        discord::fit(&dst, &Meta { duration: i.duration, width: i.width, height: i.height, ..Meta::default() }, app.cfg().discord_mb)
+    };
+    let f = text(made())?;
+    arboard::Clipboard::new().and_then(|mut c| c.set().file_list(&[f])).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cut_stop(app: State<App>) {
+    app.stop_cut.store(true, Ordering::SeqCst);
 }
 
 #[tauri::command(async)]
@@ -482,7 +514,7 @@ fn setup(h: &AppHandle) -> anyhow::Result<()> {
     let cfg = Arc::new(Mutex::new(cfg));
     let nh = h.clone();
     let rec = Recorder::start(cfg.clone(), Arc::new(move |n| on_note(&nh, n)));
-    h.manage(App { cfg, lib: Library::load(), rec, cancel: AtomicBool::new(false), montage: AtomicBool::new(false), stop_twins: AtomicBool::new(false), keys: Mutex::default(), overlay: Mutex::default() });
+    h.manage(App { cfg, lib: Library::load(), rec, cancel: AtomicBool::new(false), stop_cut: AtomicBool::new(false), montage: AtomicBool::new(false), stop_twins: AtomicBool::new(false), keys: Mutex::default(), overlay: Mutex::default() });
 
     let hidden = std::env::args().any(|a| a == "--tray");
     WebviewWindowBuilder::new(h, "main", WebviewUrl::App("index.html".into()))
@@ -582,7 +614,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            overview, status, set_config, list, thumb, details, find_kills, set_kills, trim, delete, delete_many, reveal, copy_image, clip_now, toggle_record, screenshot,
+            overview, status, set_config, list, thumb, details, find_kills, set_kills, cut_save, cut_copy, cut_stop, delete, delete_many, reveal, copy_image, clip_now, toggle_record, screenshot,
             music, make_montage, cancel_montage, close_overlay, open_app, copy_file, find_twins, stop_twins
         ])
         .on_window_event(|w, e| {

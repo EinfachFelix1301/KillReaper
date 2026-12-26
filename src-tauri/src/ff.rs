@@ -1,5 +1,6 @@
 //! FFmpeg finden und aufrufen.
 use anyhow::{anyhow, bail, Context, Result};
+use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -45,11 +46,12 @@ pub struct Info {
     pub width: u32,
     pub height: u32,
     pub audio: bool,
+    pub fps: u32,
 }
 
 pub fn probe(path: &Path) -> Result<Info> {
     let out = command("ffprobe", true)
-        .args(["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json"])
+        .args(["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate", "-of", "json"])
         .arg(path)
         .stdin(Stdio::null())
         .output()
@@ -64,6 +66,8 @@ pub fn probe(path: &Path) -> Result<Info> {
             Some("video") if info.width == 0 => {
                 info.width = s["width"].as_u64().unwrap_or(0) as u32;
                 info.height = s["height"].as_u64().unwrap_or(0) as u32;
+                let rate = s["avg_frame_rate"].as_str().and_then(|r| r.split_once('/')).and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?));
+                info.fps = rate.filter(|r| r.is_finite() && *r > 0.0).map_or(60, |r| r.round().clamp(15.0, 144.0) as u32);
             }
             Some("audio") => info.audio = true,
             _ => {}
@@ -99,6 +103,15 @@ pub fn quality(enc: &str, q: u32) -> Vec<String> {
 
 /// Encodiert mit der Grafikkarte und weicht bei Fehlern auf die CPU aus.
 pub fn encode(before: &[String], q: u32, after: &[String]) -> Result<()> {
+    with_encoder(before, q, after, &|a| run(a).map(|_| ()), &|| false)
+}
+
+/// Wie `encode`, mit Fortschritt (0 bis 1) und Abbruch.
+pub fn encode_live(before: &[String], q: u32, after: &[String], secs: f64, progress: &dyn Fn(f64), stop: &dyn Fn() -> bool) -> Result<()> {
+    with_encoder(before, q, after, &|a| run_live(a, secs, progress, stop), stop)
+}
+
+fn with_encoder(before: &[String], q: u32, after: &[String], run: &dyn Fn(&[String]) -> Result<()>, stop: &dyn Fn() -> bool) -> Result<()> {
     let go = |enc: &str| {
         let mut a = before.to_vec();
         a.extend(quality(enc, q));
@@ -107,7 +120,39 @@ pub fn encode(before: &[String], q: u32, after: &[String]) -> Result<()> {
     };
     let enc = encoder();
     match go(enc) {
-        Err(_) if enc != "libx264" => go("libx264").map(|_| ()),
-        r => r.map(|_| ()),
+        Err(_) if enc != "libx264" && !stop() => go("libx264"),
+        r => r,
     }
+}
+
+fn run_live(args: &[String], secs: f64, progress: &dyn Fn(f64), stop: &dyn Fn() -> bool) -> Result<()> {
+    let mut child = command("ffmpeg", true)
+        .args(["-hide_banner", "-v", "error", "-y", "-stats_period", "0.25", "-progress", "pipe:1"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("FFmpeg nicht gefunden")?;
+    let mut err = child.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || {
+        let mut t = String::new();
+        let _ = err.read_to_string(&mut t);
+        t
+    });
+    for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(|l| l.ok()) {
+        if stop() {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("Abgebrochen");
+        }
+        if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
+            progress((us / 1e6 / secs).clamp(0.0, 1.0));
+        }
+    }
+    if !child.wait()?.success() {
+        let text = errors.join().unwrap_or_default();
+        bail!("FFmpeg: {}", text.trim().lines().last().unwrap_or("Unbekannter Fehler"));
+    }
+    Ok(())
 }
