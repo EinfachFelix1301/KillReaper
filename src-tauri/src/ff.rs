@@ -50,7 +50,7 @@ pub struct Info {
 }
 
 pub fn probe(path: &Path) -> Result<Info> {
-    let out = command("ffprobe", true)
+    let out = command("ffprobe", false)
         .args(["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate", "-of", "json"])
         .arg(path)
         .stdin(Stdio::null())
@@ -82,7 +82,9 @@ pub fn encoder() -> &'static str {
     ENC.get_or_init(|| {
         for e in ["h264_nvenc", "h264_amf", "h264_qsv"] {
             let args = ["-f", "lavfi", "-i", "color=black:s=640x360:d=0.2:r=30", "-c:v", e, "-f", "null", "-"].map(String::from);
-            if run(&args).is_ok() {
+            // Normale Priorität: bei voller CPU käme der Test sonst nie dran und die Aufnahme finge nicht an
+            let ok = command("ffmpeg", false).args(["-hide_banner", "-v", "error", "-y"]).args(&args).stdin(Stdio::null()).output();
+            if ok.is_ok_and(|o| o.status.success()) {
                 return e;
             }
         }

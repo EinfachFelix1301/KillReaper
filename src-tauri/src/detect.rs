@@ -1,4 +1,6 @@
-//! Kill-Erkennung nur aus dem Bild: GTA-Kill-X, Zeno-Killdot (Crosshair-Menü) und Kill-Meldung.
+//! Kill-Erkennung nur aus dem Bild: Kill-Meldung, dazu GTA-Kill-X und Zeno-Killdot (Crosshair-Menü).
+//! Das eigene Crosshair kann auf Gegnern rot werden und sieht dann aus wie das GTA-X, deshalb zählt
+//! im Normalfall (`strict`) nur die Meldung.
 use crate::config::{Config, Look};
 use anyhow::{anyhow, Result};
 use std::collections::VecDeque;
@@ -9,9 +11,10 @@ use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 
 /// Ausschnitt, der aus der Aufnahme geholt wird (relativ): deckt Meldungen und Bildmitte ab.
-pub const REGION: [f64; 4] = [0.0, 0.17, 0.64, 0.76];
+pub const REGION: [f64; 4] = [0.0, 0.17, 0.64, 0.93];
 const NOTIFY: [f64; 4] = [0.0, 0.17, 0.24, 0.58];
-const DEATH: [f64; 4] = [0.36, 0.60, 0.64, 0.76];
+/// „Bewusstlos“ und darunter die Kill-Anzeige im FFA
+const CENTER: [f64; 4] = [0.36, 0.60, 0.64, 0.93];
 pub const FPS: f64 = 10.0;
 /// Meldung und Killdot innerhalb dieser Zeit = derselbe Kill.
 const SAME_KILL_S: f64 = 6.0;
@@ -324,6 +327,14 @@ pub fn kill_lines(lines: &[String]) -> Vec<String> {
     out
 }
 
+/// Kill-Anzeige im FFA: „Kill Max 23 m +2 XP“ oder „Kopfschuss Max 23 m +3 XP“.
+pub fn ffa_line(line: &str) -> Option<String> {
+    let t = tokens(line);
+    let at = t.iter().take(2).position(|x| x == "kill" || ratio(x, "kopfschuss") >= 0.84)?;
+    let xp = t.last().is_some_and(|x| x.ends_with("xp")) && t.iter().rev().take(2).any(|x| x.bytes().any(|c| c.is_ascii_digit()));
+    (xp && t.len() >= at + 3).then(|| t[at..].join(" "))
+}
+
 fn same_notify(a: &str, b: &str) -> bool {
     let id = |s: &str| {
         let t: Vec<&str> = s.split(' ').collect();
@@ -366,6 +377,8 @@ impl Edge {
 pub struct Text {
     pub t: f64,
     pub notify: Vec<String>,
+    /// Zeilen aus der unteren Bildmitte (FFA)
+    pub center: Vec<String>,
     pub death: bool,
 }
 
@@ -378,12 +391,15 @@ pub struct Detector {
     dots: Vec<Dot>,
     /// Könnte auch das eigene Crosshair sein: nur zum genauen Datieren, nicht als eigener Kill.
     dot_weak: bool,
+    gta_weak: bool,
     gta_edge: Edge,
     dot_edge: Edge,
     text_edge: Edge,
+    ffa_edge: Edge,
     death_edge: Edge,
     weak: VecDeque<f64>,
     seen: Vec<(f64, String)>,
+    seen_ffa: Vec<(f64, String)>,
     open_mark: VecDeque<f64>,
     open_text: VecDeque<f64>,
 }
@@ -397,13 +413,17 @@ impl Detector {
             off: region_px(w, h),
             gta: GtaX::new(),
             dots: all_dots(l, h as usize),
-            dot_weak: l.kill_color == 0 || l.cross_color == l.kill_color,
+            dot_weak: l.strict || l.kill_color == 0 || [l.cross_color, l.cross_enemy].contains(&l.kill_color) || l.cross_enemy > COLORS.len(),
+            // Mit eigenem Crosshair blendet ZenoCity das von GTA samt Kill-X aus
+            gta_weak: l.strict || l.cross_color > 0,
             gta_edge: Edge::new(1.5),
             dot_edge: Edge::new(0.35),
             text_edge: Edge::new(4.0),
+            ffa_edge: Edge::new(1.0),
             death_edge: Edge::new(30.0),
             weak: VecDeque::new(),
             seen: vec![],
+            seen_ffa: vec![],
             open_mark: VecDeque::new(),
             open_text: VecDeque::new(),
         }
@@ -416,7 +436,7 @@ impl Detector {
     }
 
     pub fn text_parts(&self, img: &Img) -> (Img, Img) {
-        (self.part(img, NOTIFY), self.part(img, DEATH))
+        (self.part(img, NOTIFY), self.part(img, CENTER))
     }
 
     pub fn frame(&mut self, t: f64, img: &Img) -> Option<Event> {
@@ -430,13 +450,13 @@ impl Detector {
         }
         let gta = self.gta_edge.push(t, gta as usize);
         let dot = self.dot_edge.push(t, dot);
-        if dot && self.dot_weak {
+        if (dot && self.dot_weak) || (gta && self.gta_weak) {
             self.weak.push_back(t);
             if self.weak.len() > 20 {
                 self.weak.pop_front();
             }
         }
-        if !gta && !(dot && !self.dot_weak) {
+        if !(gta && !self.gta_weak) && !(dot && !self.dot_weak) {
             return None;
         }
         // GTA-X und Killdot zeigen denselben Treffer
@@ -466,16 +486,33 @@ impl Detector {
                 }
             }
         }
-        if self.text_edge.push(t, found.len()) {
-            for _ in 0..fresh {
-                self.open_mark.retain(|x| t - x < SAME_KILL_S);
-                if self.open_mark.pop_front().is_some() {
-                    continue;
+        if !self.text_edge.push(t, found.len()) {
+            fresh = 0;
+        }
+        // Im FFA steht jede Anzeige nur 3 s, derselbe Gegner kann gleich wieder dran sein
+        self.seen_ffa.retain(|s| t - s.0 <= 2.0);
+        let ffa: Vec<String> = r.center.iter().filter_map(|l| ffa_line(l)).collect();
+        let mut fresh_ffa = 0;
+        for l in &ffa {
+            match self.seen_ffa.iter_mut().find(|s| ratio(l, &s.1) >= 0.85) {
+                Some(s) => s.0 = t,
+                None => {
+                    self.seen_ffa.push((t, l.clone()));
+                    fresh_ffa += 1;
                 }
-                self.open_text.push_back(t);
-                let exact = self.weak.iter().rev().find(|x| t - **x < 3.0).copied();
-                out.push(Event::Kill(exact.unwrap_or((t - 0.4).max(0.0))));
             }
+        }
+        if self.ffa_edge.push(t, ffa.len()) {
+            fresh += fresh_ffa;
+        }
+        for _ in 0..fresh {
+            self.open_mark.retain(|x| t - x < SAME_KILL_S);
+            if self.open_mark.pop_front().is_some() {
+                continue;
+            }
+            self.open_text.push_back(t);
+            let exact = self.weak.iter().rev().find(|x| t - **x < 2.0).copied();
+            out.push(Event::Kill(exact.unwrap_or((t - 0.4).max(0.0))));
         }
         if self.death_edge.push(t, r.death as usize) {
             out.push(Event::Death(t));
@@ -485,8 +522,9 @@ impl Detector {
 }
 
 pub fn read_text(ocr: &Ocr, t: f64, notify: &Img, death: &Img, full_h: usize) -> Text {
-    let is_death = ocr.lines(death, full_h).unwrap_or_default().iter().any(|l| has(&tokens(l), "bewusstlos", 0.84));
-    Text { t, notify: ocr.lines(notify, full_h).unwrap_or_default(), death: is_death }
+    let center = ocr.lines(death, full_h).unwrap_or_default();
+    let death = center.iter().any(|l| has(&tokens(l), "bewusstlos", 0.84));
+    Text { t, notify: ocr.lines(notify, full_h).unwrap_or_default(), center, death }
 }
 
 /// Fertiges Video durchsuchen: Kill- und Todeszeitpunkte in Sekunden.
@@ -536,7 +574,7 @@ mod tests {
 
     fn cfg(form: usize, color: usize, size: usize) -> Config {
         let mut c = Config::default();
-        c.look = Look { kill_form: form, kill_color: color, kill_size: size, cross_form: 0, cross_color: 0 };
+        c.look = Look { kill_form: form, kill_color: color, kill_size: size, strict: false, ..Look::default() };
         c
     }
 
@@ -624,7 +662,7 @@ mod tests {
                 assert!(det.frame(i as f64 / FPS, &img).is_none(), "ein Killdot allein ist kein Kill");
             }
             let line = vec!["Du hast Max (ID 42) getötet".to_string()];
-            assert_eq!(det.text(&Text { t: 2.0, notify: line, death: false }), vec![Event::Kill(4.0 / FPS)], "Form {form} Farbe {color} Größe {size}");
+            assert_eq!(det.text(&Text { t: 2.0, notify: line, center: vec![], death: false }), vec![Event::Kill(4.0 / FPS)], "Form {form} Farbe {color} Größe {size}");
         }
     }
 
@@ -654,7 +692,40 @@ mod tests {
         paint(&mut img, &c.look, 1920, 1080);
         assert!(det.frame(1.0, &img).is_some());
         let line = |id| vec![format!("Du hast Max (ID {id}) getötet")];
-        assert!(det.text(&Text { t: 2.0, notify: line(1), death: false }).is_empty());
-        assert_eq!(det.text(&Text { t: 9.0, notify: line(2), death: false }).len(), 1);
+        assert!(det.text(&Text { t: 2.0, notify: line(1), center: vec![], death: false }).is_empty());
+        assert_eq!(det.text(&Text { t: 9.0, notify: line(2), center: vec![], death: false }).len(), 1);
+    }
+
+    /// Clips vom 26.12.2026: Crosshair als X, auf Gegnern rot, wechselt beim Zielen ständig.
+    #[test]
+    fn rotes_crosshair_ist_kein_kill() {
+        for strict in [true, false] {
+            for (form, size) in [(1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2), (3, 1)] {
+                let mut c = Config::default();
+                c.look = Look { strict, cross_color: 1, cross_enemy: 2, kill_color: 2, ..Look::default() };
+                let mut det = Detector::new(1920, 1080, &c);
+                for i in 0..40 {
+                    let mut img = scene(1920, 1080, i);
+                    let color = if i % 8 < 4 { 1 } else { 2 };
+                    paint(&mut img, &Look { kill_form: form, kill_color: color, kill_size: size, ..Look::default() }, 1920, 1080);
+                    assert!(det.frame(i as f64 / FPS, &img).is_none(), "strict {strict} Form {form} Größe {size}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ffa_anzeige() {
+        assert!(ffa_line("Kill Max Mustermann 23 m +2 XP").is_some());
+        assert!(ffa_line("Kopfschuss Max 112 m +3 XP").is_some());
+        assert!(ffa_line("Kill Max").is_none());
+        assert!(ffa_line("Du bist bewusstlos").is_none());
+        let mut det = Detector::new(1920, 1080, &Config::default());
+        let show = |t: f64, l: &[&str]| Text { t, notify: vec![], center: l.iter().map(|x| x.to_string()).collect(), death: false };
+        assert_eq!(det.text(&show(1.0, &["Kill Max 23 m +2 XP"])).len(), 1);
+        assert!(det.text(&show(1.4, &["Kill Max 23 m +2 XP"])).is_empty());
+        assert_eq!(det.text(&show(1.8, &["Kopfschuss Tom 40 m +3 XP", "Kill Max 23 m +2 XP"])).len(), 1);
+        assert!(det.text(&show(2.2, &[])).is_empty());
+        assert_eq!(det.text(&show(6.0, &["Kill Max 23 m +2 XP"])).len(), 1);
     }
 }

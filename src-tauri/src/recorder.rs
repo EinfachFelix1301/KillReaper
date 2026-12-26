@@ -532,7 +532,7 @@ fn build(s: &Session, start: f64, end: f64, kind: &str, when: DateTime<Local>, o
     };
     let dst = free_name(out, &format!("{label}_{}", stamp(when)), "mp4");
     let tmp = dst.with_extension("part.mp4");
-    let mut child = ff::command("ffmpeg", true)
+    let mut child = ff::command("ffmpeg", false)
         .args(["-v", "error", "-y", "-f", "mpegts", "-i", "pipe:0", "-map", "0", "-c", "copy", "-movflags", "+faststart"])
         .arg(&tmp)
         .stdin(Stdio::piped())

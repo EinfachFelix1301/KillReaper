@@ -58,17 +58,20 @@ struct Overview {
     config: Config,
     status: recorder::Status,
     monitors: Vec<win::Monitor>,
+    /// Skalierung des aufgenommenen Bildschirms
+    scale: f64,
     keys_failed: Vec<String>,
     encoder: &'static str,
     version: &'static str,
 }
 
 #[tauri::command(async)]
-fn overview(app: State<App>) -> Overview {
+fn overview(h: AppHandle, app: State<App>) -> Overview {
     Overview {
         config: app.cfg(),
         status: app.rec.status(),
         monitors: win::monitors(),
+        scale: target(&h).map_or(1.0, |t| t.1),
         keys_failed: app.keys.lock().unwrap().clone(),
         encoder: ff::encoder(),
         version: env!("CARGO_PKG_VERSION"),
@@ -295,9 +298,14 @@ fn target(h: &AppHandle) -> Option<(win::Monitor, f64)> {
     Some((m, scale))
 }
 
-/// Fenster an einen Platz im 3×3-Raster setzen, `shift` rückt es vom Rand weg.
-fn place(h: &AppHandle, w: &tauri::WebviewWindow, pos: u32, size: (f64, f64), shift: f64) {
+/// Fenster an einen Platz im 3×3-Raster oder frei (`xy`) setzen, `shift` rückt es vom Rand weg.
+fn place(h: &AppHandle, w: &tauri::WebviewWindow, pos: u32, xy: Option<[f64; 2]>, size: (f64, f64), shift: f64) {
     let Some((m, s)) = target(h) else { return };
+    if let Some([x, y]) = xy {
+        let at = |full: u32, part: f64, v: f64| ((full as f64 - part * s).max(0.0) * v) as i32;
+        let _ = w.set_position(PhysicalPosition::new(m.x + at(m.width, size.0, x), m.y + at(m.height, size.1, y)));
+        return;
+    }
     let at = |cell: u32, full: u32, part: f64, extra: f64| {
         let room = full as f64 - part * s;
         let edge = (16.0 + extra) * s;
@@ -311,7 +319,8 @@ fn place(h: &AppHandle, w: &tauri::WebviewWindow, pos: u32, size: (f64, f64), sh
     let _ = w.set_position(PhysicalPosition::new(m.x + x as i32, m.y + y as i32));
 }
 
-fn open_overlay(h: &AppHandle) {
+/// `arrange`: gleich mit dem Verschieben der Einblendungen anfangen.
+fn open_overlay(h: &AppHandle, arrange: bool) {
     let (Some(w), Some((m, _))) = (h.get_webview_window("overlay"), target(h)) else { return };
     let app = h.state::<App>();
     let mut before = app.overlay.lock().unwrap();
@@ -326,7 +335,7 @@ fn open_overlay(h: &AppHandle) {
     let _ = w.set_zoom((m.height as f64 / 1080.0).max(0.6) / w.scale_factor().unwrap_or(1.0));
     let _ = w.show();
     let _ = w.set_focus();
-    let _ = h.emit("overlay", true);
+    let _ = h.emit("overlay", if arrange { json!("arrange") } else { json!(true) });
 }
 
 /// `back`: das Spiel wieder nach vorn holen (nicht beim Wechsel in ein anderes Fenster).
@@ -347,6 +356,11 @@ fn close_overlay(h: AppHandle) {
 }
 
 #[tauri::command(async)]
+fn arrange(h: AppHandle) {
+    open_overlay(&h, true);
+}
+
+#[tauri::command(async)]
 fn open_app(h: AppHandle) {
     hide_overlay(&h, false);
     show_main(&h);
@@ -360,7 +374,8 @@ fn badge(h: &AppHandle) {
     if rec.is_none() {
         let _ = w.hide();
     } else {
-        place(h, &w, app.cfg().badge_pos, BADGE, 0.0);
+        let cfg = app.cfg();
+        place(h, &w, cfg.badge_pos, cfg.badge_xy, BADGE, 0.0);
         let _ = w.show();
     }
 }
@@ -369,13 +384,17 @@ const BADGE: (f64, f64) = (136.0, 39.0);
 
 /// Nach dem Umstellen kurz zeigen, wo die Einblendung jetzt sitzt.
 fn preview(h: &AppHandle, old: &Config, new: &Config) {
-    if new.toast && (old.toast_pos, old.toast) != (new.toast_pos, new.toast) {
+    // Im Overlay sieht man die Plätze schon
+    if h.state::<App>().overlay.lock().unwrap().is_some() {
+        return;
+    }
+    if new.toast && (old.toast_pos, old.toast_xy, old.toast) != (new.toast_pos, new.toast_xy, new.toast) {
         toast(h, "ok", "Meldungen erscheinen hier");
     }
-    if new.badge && (old.badge_pos, old.badge) != (new.badge_pos, new.badge) && h.state::<App>().rec.status().recording.is_none() {
+    if new.badge && (old.badge_pos, old.badge_xy, old.badge) != (new.badge_pos, new.badge_xy, new.badge) && h.state::<App>().rec.status().recording.is_none() {
         let Some(w) = h.get_webview_window("badge") else { return };
         let _ = h.emit("badge", 0);
-        place(h, &w, new.badge_pos, BADGE, 0.0);
+        place(h, &w, new.badge_pos, new.badge_xy, BADGE, 0.0);
         let _ = w.show();
         let h = h.clone();
         std::thread::spawn(move || {
@@ -394,8 +413,8 @@ fn toast(h: &AppHandle, kind: &str, msg: &str) {
     if !cfg.toast && kind != "err" {
         return;
     }
-    let shift = if cfg.badge && cfg.badge_pos == cfg.toast_pos { 40.0 } else { 0.0 };
-    place(h, &w, cfg.toast_pos, (320.0, 64.0), shift);
+    let shift = if cfg.badge && cfg.badge_xy.is_none() && cfg.badge_pos == cfg.toast_pos { 40.0 } else { 0.0 };
+    place(h, &w, cfg.toast_pos, cfg.toast_xy, (320.0, 64.0), shift);
     let _ = w.show();
     static LAST: Mutex<u64> = Mutex::new(0);
     let id = {
@@ -476,7 +495,7 @@ fn bind_keys(h: &AppHandle) {
                         if app.overlay.lock().unwrap().is_some() {
                             hide_overlay(&h, true);
                         } else {
-                            open_overlay(&h);
+                            open_overlay(&h, false);
                         }
                         Ok(())
                     }
@@ -615,7 +634,7 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             overview, status, set_config, list, thumb, details, find_kills, set_kills, cut_save, cut_copy, cut_stop, delete, delete_many, reveal, copy_image, clip_now, toggle_record, screenshot,
-            music, make_montage, cancel_montage, close_overlay, open_app, copy_file, find_twins, stop_twins
+            music, make_montage, cancel_montage, close_overlay, open_app, arrange, copy_file, find_twins, stop_twins
         ])
         .on_window_event(|w, e| {
             // Schließen = in die Taskleiste, der Puffer läuft weiter

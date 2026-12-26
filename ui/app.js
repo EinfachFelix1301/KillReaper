@@ -949,6 +949,9 @@ function dirField(name) {
   return b;
 }
 const SPOTS = ['Oben links', 'Oben Mitte', 'Oben rechts', 'Links', 'Mitte', 'Rechts', 'Unten links', 'Unten Mitte', 'Unten rechts'];
+function place(name) {
+  return spot(cfg[`${name}_xy`] ? -1 : cfg[`${name}_pos`], (v) => save({ [`${name}_pos`]: v, [`${name}_xy`]: null }));
+}
 function spot(value, fn) {
   const g = el('div', 'spot');
   SPOTS.forEach((name, i) => { const b = el('button', i === value ? 'is-on' : ''); b.title = name; b.setAttribute('aria-label', name); b.onclick = () => fn(i); g.append(b); });
@@ -964,6 +967,12 @@ function folderAdd() {
   const b = el('button', 'zc-btn');
   b.append(icon('fa-plus'), el('span', '', 'Ordner hinzufügen'));
   b.onclick = addFolder;
+  return b;
+}
+function arrangeButton() {
+  const b = el('button', 'zc-btn');
+  b.append(icon('fa-up-down-left-right'), el('span', '', 'Verschieben'));
+  b.onclick = guard(() => call('arrange'));
   return b;
 }
 function box(name, ...rows) { const b = el('div', 'box'); b.append(el('h2', 'zc-sec', name), ...rows); return b; }
@@ -991,19 +1000,23 @@ function drawSettings() {
       opt('Speicherort', 'Hier landen neue Clips', dirField('output')), opt('Musikordner', '', dirField('music_dir'))),
     box('Weitere Ordner', el('p', 'hint', 'Clips aus diesen Ordnern stehen mit in der Bibliothek. Die Dateien bleiben, wo sie sind.'), ...cfg.folders.map(folderRow), folderAdd()),
     box('Kill-Erkennung',
-      el('p', 'hint', 'Kills werden über die Kill-Meldung und das rote X von GTA erkannt. Dein Killdot darf jede Form und Größe haben.'),
-      opt('Killdot-Farbe', c.look.kill_color && c.look.kill_color === c.look.cross_color ? 'Gleiche Farbe wie dein Crosshair, der Killdot zählt dann nicht allein' : 'Mit fester Farbe zählt schon der Killdot allein als Kill', sel(c.look.kill_color, cols, look('kill_color'))),
-      ...(c.look.kill_color ? [opt('Crosshair-Farbe', 'Damit dein Crosshair nicht als Killdot zählt', sel(c.look.cross_color, cross, look('cross_color')))] : [])),
+      el('p', 'hint', 'Gezählt wird die Meldung „Du hast … getötet“ und im FFA „Kill … XP“. Fadenkreuz und Killdot dürfen jede Form und Farbe haben, auch Rot auf Gegnern. Lass die Meldungen im HUD links, dort wird gelesen.'),
+      opt('Nur mit Kill-Meldung', 'Aus: rotes GTA-X und Killdot zählen auch ohne Meldung, etwa im Battle Royale. Das kann falsche Kills geben.', sw(c.look.strict, (v) => save({ look: { ...cfg.look, strict: v } }))),
+      ...(c.look.strict ? [] : [
+        opt('Killdot-Farbe', c.look.kill_color && [c.look.cross_color, c.look.cross_enemy].includes(c.look.kill_color) ? 'Gleiche Farbe wie dein Fadenkreuz, der Killdot zählt dann nicht allein' : 'Mit fester Farbe zählt schon der Killdot allein als Kill', sel(c.look.kill_color, cols, look('kill_color'))),
+        opt('Fadenkreuz-Farbe', 'Wie im Personalmenü. „Aus“ heißt: das normale von GTA', sel(c.look.cross_color, cross, look('cross_color'))),
+        opt('Fadenkreuz auf Gegnern', 'Die Farbe beim Zielen auf Spieler', sel(c.look.cross_enemy, [...cross, [10, 'RGB']], look('cross_enemy')))])),
     box('Tasten', opt('Clip sichern', '', keyField('key_clip')), opt('Aufnahme starten und beenden', '', keyField('key_record')), opt('Bild machen', '', keyField('key_shot'))),
     box('Overlay im Spiel',
       opt('Overlay öffnen', 'Alles direkt im Spiel. Dafür muss GTA im randlosen Fenster laufen.', keyField('key_overlay')),
-      opt('Platz', '', spot(c.overlay_pos, num('overlay_pos'))),
+      opt('Frei verschieben', 'Overlay, Meldungen und Aufnahmeanzeige mit der Maus dorthin ziehen, wo du sie willst', arrangeButton()),
+      opt('Platz', c.overlay_xy ? 'Frei verschoben' : '', place('overlay')),
       opt('Größe', '', sel(c.overlay_size, [[80, 'Klein'], [100, 'Normal'], [120, 'Groß']], num('overlay_size'))),
       opt('Hintergrund abdunkeln', '', sw(c.overlay_dim, flag('overlay_dim'))),
       opt('Meldungen zeigen', 'Kill erkannt, Clip gespeichert', sw(c.toast, flag('toast'))),
-      opt('Platz der Meldungen', '', spot(c.toast_pos, num('toast_pos'))),
-      opt('Aufnahmepunkt zeigen', 'Roter Punkt mit Laufzeit', sw(c.badge, flag('badge'))),
-      opt('Platz des Aufnahmepunkts', '', spot(c.badge_pos, num('badge_pos'))),
+      opt('Platz der Meldungen', c.toast_xy ? 'Frei verschoben' : '', place('toast')),
+      opt('Aufnahmeanzeige zeigen', 'Roter Punkt mit Laufzeit, solange aufgenommen wird', sw(c.badge, flag('badge'))),
+      opt('Platz der Aufnahmeanzeige', c.badge_xy ? 'Frei verschoben' : '', place('badge')),
       el('p', 'hint', 'Einblendungen siehst nur du, in Clips und Bildern fehlen sie.')),
     box('Ton', opt('Spiel und PC', '', range(c.game_vol, 200, (v) => save({ game_vol: v }))), opt('Mikrofon aufnehmen', '', sw(c.mic_on, flag('mic_on'))), opt('Mikrofon', '', range(c.mic_vol, 300, (v) => save({ mic_vol: v })))),
     box('Discord', opt('Discord-Grenze', 'So groß darf eine Datei bei dir sein', sel(c.discord_mb, [[10, '10 MB (ohne Nitro)'], [50, '50 MB (Nitro Basic)'], [500, '500 MB (Nitro)']], num('discord_mb'))), el('p', 'hint', `KillReaper ${info.version} · Encoder ${info.encoder.replace('h264_', '').toUpperCase()}`)));

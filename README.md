@@ -8,10 +8,10 @@ KillReaper ist der Nachfolger von KillClip. Die alte Python-Version liegt im Zwe
 
 ## Was die App kann
 
-- Kills automatisch clippen, mit Marke an der richtigen Stelle. Erkannt werden das rote X von GTA und die Meldung „Du hast … getötet“. Der eigene Killdot darf jede Form und Größe haben.
+- Kills automatisch clippen, mit Marke an der richtigen Stelle. Gezählt wird die Meldung „Du hast … getötet“ und im FFA „Kill … XP“. Fadenkreuz und Killdot dürfen jede Form und Farbe haben, auch ein Fadenkreuz, das auf Gegnern rot wird. Auf Wunsch zählen das rote X von GTA und der Killdot auch ohne Meldung.
 - Die letzten Sekunden oder Minuten auf Taste sichern, dazu lange Aufnahmen und Bilder.
 - Immer der ganze Bildschirm, 720p, 1080p oder 1440p, 30 oder 60 Bilder pro Sekunde, über die Grafikkarte.
-- Overlay im Spiel mit einstellbarem Platz. Einblendungen siehst nur du, in Clips fehlen sie.
+- Overlay im Spiel. Overlay, Meldungen und Aufnahmeanzeige lassen sich mit der Maus verschieben und einzeln ausschalten. Einblendungen siehst nur du, in Clips fehlen sie.
 - Bibliothek mit Ordnerbaum (einklappen, ganze Ordner löschen), Suche und Vorschau.
 - Schneiden: teilen, Stücke entfernen, Tempo je Stück, Bild zuschneiden (9:16, 1:1, frei), Ton. Das Original bleibt.
 - Montagen im Takt der Musik, 16:9 oder 9:16.

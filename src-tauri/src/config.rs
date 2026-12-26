@@ -14,11 +14,15 @@ pub struct Look {
     pub kill_size: usize,
     pub cross_form: usize,
     pub cross_color: usize,
+    /// Farbe des Crosshairs auf Gegnern: 0 = aus, 10 = RGB
+    pub cross_enemy: usize,
+    /// Nur die Kill-Meldung zählt. Rotes X und Killdot liefern dann bloß den genauen Zeitpunkt.
+    pub strict: bool,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { kill_form: 0, kill_color: 0, kill_size: 1, cross_form: 0, cross_color: 0 }
+        Look { kill_form: 0, kill_color: 0, kill_size: 1, cross_form: 0, cross_color: 0, cross_enemy: 0, strict: true }
     }
 }
 
@@ -54,9 +58,13 @@ pub struct Config {
     pub badge: bool,
     /// Plätze im 3×3-Raster: 0 = oben links, 4 = Mitte, 8 = unten rechts
     pub badge_pos: u32,
+    /// Frei verschoben: Anteil 0..1 des freien Platzes, sonst gilt das Raster
+    pub badge_xy: Option<[f64; 2]>,
     pub toast: bool,
     pub toast_pos: u32,
+    pub toast_xy: Option<[f64; 2]>,
     pub overlay_pos: u32,
+    pub overlay_xy: Option<[f64; 2]>,
     /// Prozent
     pub overlay_size: u32,
     pub overlay_dim: bool,
@@ -98,9 +106,12 @@ impl Default for Config {
             key_overlay: "Alt+F5".into(),
             badge: true,
             badge_pos: 0,
+            badge_xy: None,
             toast: true,
             toast_pos: 2,
+            toast_xy: None,
             overlay_pos: 1,
+            overlay_xy: None,
             overlay_size: 100,
             overlay_dim: true,
             discord_mb: 10,
@@ -152,6 +163,9 @@ impl Config {
     pub fn clamp(&mut self) {
         for p in [&mut self.badge_pos, &mut self.toast_pos, &mut self.overlay_pos] {
             *p = (*p).min(8);
+        }
+        for xy in [&mut self.badge_xy, &mut self.toast_xy, &mut self.overlay_xy] {
+            *xy = xy.filter(|p| p.iter().all(|v| v.is_finite())).map(|p| p.map(|v| v.clamp(0.0, 1.0)));
         }
         self.discord_mb = self.discord_mb.clamp(8, 500);
         self.overlay_size = self.overlay_size.clamp(70, 140);
